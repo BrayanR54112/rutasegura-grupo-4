@@ -150,3 +150,106 @@ Las funciones de `src/dominio` son puras: no necesitan base de datos ni red. Imp
 
 - No modifiquen `src/` salvo para corregir defectos que hayan documentado, y solo si su enunciado lo pide.
 - Las pruebas deben poder ejecutarse con los comandos de este README (o los que ustedes documenten en su propio README).
+
+---
+
+## Grupo 4 · Pruebas de integración de la API de cancelación
+
+- **Integrantes:** Brayan Rivera y Juan José Pulido
+- **Rama de trabajo:** `feature/grupo-4-integracion-cancelaciones`
+- **Endpoint bajo prueba:** `POST /reservas/:id/cancelacion`
+- **Suite implementada:** `tests/cancelacion.integracion.test.ts` (14 casos de integración)
+- **Informes:** `docs/Informe_Grupo4_Integracion_Cancelaciones.pdf` y `docs/Informe_Grupo4_Integracion_Cancelaciones.docx`
+
+### 1. Requisitos e instalación
+
+- Node.js 20 o superior
+- npm 10 o superior
+- Docker Desktop o Docker Engine con Docker Compose v2
+
+Instale las dependencias del proyecto desde la raíz del repositorio:
+
+```bash
+npm install
+```
+
+### 2. Variables de entorno
+
+El proyecto incluye `.env.example` como plantilla (no suba archivos `.env` con credenciales al repositorio). Las variables relevantes son:
+
+| Variable | Valor por defecto | Uso |
+|---|---|---|
+| `DATABASE_URL` | `postgres://ruta:ruta@localhost:5432/rutasegura` | Base principal de la API y del script `db:reset` |
+| `TEST_DATABASE_URL` | `postgres://ruta:ruta@localhost:5432/rutasegura_test` | Base exclusiva usada por la suite de integración |
+| `PAGOS_URL` | `http://localhost:4000` | URL de la pasarela externa en ejecución normal |
+| `TIMEOUT_PAGO_MS` | `5000` | Tiempo máximo de espera (ms) hacia la pasarela |
+| `JWT_SECRET` | `cambiar-en-produccion` | Secreto para firmar y verificar tokens JWT |
+
+> La suite de integración valida automáticamente que el nombre de la base en `TEST_DATABASE_URL` termine en `_test`. Si se intenta ejecutar contra `rutasegura` u otra base sin sufijo `_test`, la ejecución se bloquea antes de abrir conexiones.
+
+### 3. Levantar Docker y preparar PostgreSQL (`rutasegura_test`)
+
+1. Inicie el contenedor de PostgreSQL (o toda la pila si desea levantar también la API y la pasarela):
+
+   ```bash
+   docker compose up -d --wait db
+   ```
+
+   Para levantar todos los servicios (base de datos, pasarela simulada y API):
+
+   ```bash
+   docker compose up -d --build
+   ```
+
+2. Cargue el esquema (incluidas las restricciones `UNIQUE` de `reembolsos` y `bonos`) y los datos iniciales en la base de pruebas `rutasegura_test`:
+
+   **Linux / macOS (Bash):**
+   ```bash
+   DATABASE_URL=postgres://ruta:ruta@localhost:5432/rutasegura_test npm run db:reset
+   ```
+
+   **Windows (PowerShell):**
+   ```powershell
+   $env:DATABASE_URL="postgres://ruta:ruta@localhost:5432/rutasegura_test"
+   npm run db:reset
+   ```
+
+### 4. Ejecutar las pruebas de integración
+
+Ejecutar toda la suite del proyecto:
+
+```bash
+npm test
+```
+
+Ejecutar únicamente la suite de integración de cancelaciones con detalle por caso:
+
+```bash
+npx jest tests/cancelacion.integracion.test.ts --verbose
+```
+
+Ejecutar una prueba individual (por ejemplo, el caso de concurrencia e idempotencia `TC-12`):
+
+```bash
+npx jest tests/cancelacion.integracion.test.ts -t "TC-12" --verbose
+```
+
+Verificar independencia de orden ejecutando los casos en orden aleatorio:
+
+```bash
+npx jest tests/cancelacion.integracion.test.ts --randomize --verbose
+```
+
+Ejecutar con reporte de cobertura:
+
+```bash
+npx jest tests/cancelacion.integracion.test.ts --coverage
+```
+
+### 5. Interpretación de los resultados
+
+- Cada caso (`TC-01` a `TC-14`) siembra su propio viaje, asiento y reserva en `rutasegura_test`, ejecuta la API real en proceso con `Supertest` sobre `crearApp(...)`, intercepta las llamadas HTTP hacia la pasarela externa con `nock` y limpia sus datos en `beforeEach` y `afterEach`.
+- **Resultados HTTP `200` con `reembolso.estado: "PAGADO"`** (`TC-01`, `TC-10`): indican que la transacción de PostgreSQL liberó el asiento (`LIBRE`), marcó la reserva como `CANCELADA`, registró el reembolso y la pasarela aprobó el pago (además de generar el registro en `bonos` cuando `porEmpresa: true`).
+- **Resultados HTTP `200` con `reembolso.estado: "PENDIENTE"`** (`TC-07`, `TC-08`, `TC-09`): confirman que, ante rechazo (`422`), error `500` o timeout de `5 s` en la pasarela externa, la cancelación queda registrada en base de datos, el asiento pasa a `LIBRE` y el reembolso permanece en `PENDIENTE` para reintento posterior sin perder la operación.
+- **Resultados `400`, `401`, `403`, `404` y `409`** (`TC-02` a `TC-06`, `TC-13`, `TC-14`): verifican validaciones de cabecera `Idempotency-Key`, autenticación JWT, autorización por propietario/rol, manejo de IDs inexistentes o no-UUID y rechazo de re-cancelaciones sobre reservas ya canceladas.
+- **Concurrencia e idempotencia (`TC-11`, `TC-12`)**: confirman que tanto en reintentos secuenciales como en dos solicitudes simultáneas con la misma `Idempotency-Key`, PostgreSQL conserva exactamente **1** registro en `reembolsos`, la pasarela recibe **1** única llamada HTTP y el bono (si existe) se devuelve de forma consistente sin duplicarse.
