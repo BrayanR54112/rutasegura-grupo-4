@@ -1,0 +1,47 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ruta
+      POSTGRES_PASSWORD: ruta
+      POSTGRES_DB: rutasegura
+    ports:
+      - "5432:5432"
+    volumes:
+      - ./db/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ruta -d rutasegura"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  pasarela:
+    image: node:22-alpine
+    command: ["node", "/app/server.js"]
+    volumes:
+      - ./pasarela-mock:/app:ro
+    environment:
+      PORT: 4000
+      LATENCIA_MS: 150
+    ports:
+      - "4000:4000"
+
+  api:
+    build: .
+    environment:
+      PORT: 3000
+      DATABASE_URL: postgres://ruta:ruta@db:5432/rutasegura
+      DB_POOL_MAX: 10
+      PAGOS_URL: http://pasarela:4000
+      TIMEOUT_PAGO_MS: 5000
+      JWT_SECRET: taller-ascas12
+    ports:
+      - "3000:3000"
+    # Límites fijos para que los resultados de carga y estrés sean comparables entre equipos.
+    cpus: 1.0
+    mem_limit: 512m
+    depends_on:
+      db:
+        condition: service_healthy
+      pasarela:
+        condition: service_started
