@@ -47,17 +47,17 @@ CREATE TABLE reservas (
 
 CREATE TABLE reembolsos (
   id              SERIAL PRIMARY KEY,
-  reserva_id      UUID NOT NULL REFERENCES reservas(id),
+  reserva_id      UUID NOT NULL UNIQUE REFERENCES reservas(id),
   valor           INTEGER NOT NULL,
   estado          TEXT NOT NULL CHECK (estado IN ('SOLICITADO', 'PAGADO', 'PENDIENTE')),
-  idempotency_key TEXT NOT NULL,
+  idempotency_key TEXT NOT NULL UNIQUE,
   creado_en       TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
 CREATE TABLE bonos (
   id         SERIAL PRIMARY KEY,
   usuario_id INTEGER NOT NULL REFERENCES usuarios(id),
-  reserva_id UUID NOT NULL REFERENCES reservas(id),
+  reserva_id UUID NOT NULL UNIQUE REFERENCES reservas(id),
   valor      INTEGER NOT NULL,
   vence_en   DATE NOT NULL,
   creado_en  TIMESTAMPTZ NOT NULL DEFAULT now()
